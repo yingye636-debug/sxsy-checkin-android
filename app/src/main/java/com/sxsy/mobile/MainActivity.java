@@ -143,9 +143,9 @@ public class MainActivity extends AppCompatActivity {
         } else {
             tvHeroSub.setText("还有 " + (enabled - signed) + " 个账号待签到");
         }
-        // 自动签到默认关闭，没开时在卡片上直接提示，避免以为"打开就会自动签"
+        // 定时自动签到默认关闭，没开时在卡片上直接提示；首次打开补签不受它影响
         if (!accounts.isEmpty() && !Prefs.autoEnabled()) {
-            tvHeroSub.append(" · 自动签到未开启");
+            tvHeroSub.append(" · 定时自动签到未开启");
         }
 
         tvDomain.setText(Prefs.host());
@@ -281,9 +281,16 @@ public class MainActivity extends AppCompatActivity {
                     else if (failed.length() > 0) failed.append("、");
                     else failed.append(a.displayName());
                 }
-                Prefs.setLastCatchUpDate(Prefs.today());
+                // 全部失败（如打开时断网）时清除当日标记，下次打开自动重试；
+                // 有任一成功/已签则维持"今天已签"，避免同一天反复自动签到
+                if (total > 0 && ok == 0) {
+                    Prefs.setLastCatchUpDate("");
+                } else {
+                    Prefs.setLastCatchUpDate(Prefs.today());
+                }
             } catch (Exception e) {
                 Logs.write(Logs.LEVEL_ERR, "系统", "签到过程异常：" + Site.safe(e));
+                Prefs.setLastCatchUpDate("");
             }
             int finalOk = ok, finalTotal = total, finalAlready = already[0];
             String failNames = failed.toString();
@@ -292,16 +299,15 @@ public class MainActivity extends AppCompatActivity {
                 swipe.setRefreshing(false);
                 render();
                 if (finalTotal == 0) return;
-                if (finalOk == finalTotal) {
-                    String text = finalAlready > 0
-                            ? "全部 " + finalTotal + " 个账号今日已签到（其中 " + finalAlready + " 个此前已签）"
-                            : "全部 " + finalTotal + " 个账号签到成功";
-                    toast(text);
+                int fresh = finalOk - finalAlready;
+                int failCount = finalTotal - finalOk;
+                String text = "签到完成：成功 " + fresh + " · 已签 " + finalAlready + " · 失败 " + failCount;
+                toast(text);
+                if (failCount == 0) {
                     Notifier.notifyResult(this, "签到完成", text);
                 } else {
-                    toast("成功 " + finalOk + "/" + finalTotal + "，失败：" + failNames);
                     Notifier.notifyResult(this, "签到 " + finalOk + "/" + finalTotal,
-                            "失败账号：" + failNames);
+                            text + "（失败：" + failNames + "）");
                 }
             });
         });
@@ -342,17 +348,28 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    /** 每天首次打开时，若已过最早设定时间且今天还没自动签过，则补签一次 */
+    /**
+     * 本次打开是否需要执行首次打开签到。
+     * 只看三件事：补签开关是否打开、今天是否已经触发过、有没有启用中的账号。
+     * 与「自动签到」定时开关、设定的时间点都无关。
+     */
+    static boolean shouldCatchUp(boolean catchUpEnabled, String lastDate, String today, int enabledAccounts) {
+        return catchUpEnabled && enabledAccounts > 0 && !today.equals(lastDate);
+    }
+
+    /**
+     * 每天首次打开应用时自动签到一次。
+     * 当天已触发过则不再重复。若全部失败（如打开时断网），会清除当日标记，下次打开自动重试。
+     */
     private void maybeCatchUp() {
         if (running) return;
-        if (!Prefs.autoEnabled() || !Prefs.catchUp()) return;
-        String today = Prefs.today();
-        if (today.equals(Prefs.lastCatchUpDate())) return;
-        if (AccountStore.countEnabled() == 0) return;
-        List<String> times = Prefs.times();
-        if (times.isEmpty()) return;
-        if (!Scheduler.passedToday(times.get(0))) return; // 还没到今天的第一个时间点
-        Prefs.setLastCatchUpDate(today);
+        if (!shouldCatchUp(Prefs.catchUp(), Prefs.lastCatchUpDate(), Prefs.today(),
+                AccountStore.countEnabled())) {
+            return;
+        }
+        // 先标记今天已触发，防止 onResume 再次调用时重复签到
+        Prefs.setLastCatchUpDate(Prefs.today());
+        toast("首次打开自动签到中…");
         signAll(true);
     }
 

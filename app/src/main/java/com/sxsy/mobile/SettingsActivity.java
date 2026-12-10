@@ -72,8 +72,11 @@ public class SettingsActivity extends AppCompatActivity {
                     toast(checked ? "已开启自动签到" : "已关闭自动签到");
                 });
 
-        setupSwitch(findViewById(R.id.swCatchUp), "每天首次打开补签", "打开应用时若发现今天还没签，会自动补签一次",
-                Prefs.catchUp(), (b, checked) -> Prefs.setCatchUp(checked));
+        setupSwitch(findViewById(R.id.swCatchUp), "每天首次打开补签", "每天第一次打开应用时自动签到一次，之后再次打开不会重复",
+                Prefs.catchUp(), (b, checked) -> {
+                    Prefs.setCatchUp(checked);
+                    toast(checked ? "已开启首次打开自动签到" : "已关闭首次打开自动签到");
+                });
 
         setupSwitch(findViewById(R.id.swNotify), "签到结果通知", "自动签到完成后推送结果提醒",
                 Prefs.notifyEnabled(), (b, checked) -> Prefs.setNotify(checked));

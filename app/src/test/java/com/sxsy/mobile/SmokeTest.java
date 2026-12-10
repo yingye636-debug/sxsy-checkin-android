@@ -218,6 +218,18 @@ public class SmokeTest {
     }
 
     @Test
+    public void firstOpenCheckinIgnoresAutoSwitch() {
+        // 补签开关开着、当天没触发过、有账号 → 必须触发（与「自动签到」定时开关无关）
+        assertTrue(MainActivity.shouldCatchUp(true, "", "2026-12-10", 1));
+        // 当天已经触发过 → 再次打开不重复
+        assertFalse(MainActivity.shouldCatchUp(true, "2026-12-10", "2026-12-10", 1));
+        // 开关关着 → 不触发
+        assertFalse(MainActivity.shouldCatchUp(false, "", "2026-12-10", 1));
+        // 没有启用中的账号 → 不触发
+        assertFalse(MainActivity.shouldCatchUp(true, "", "2026-12-10", 0));
+    }
+
+    @Test
     public void htmlMessageIsCleaned() {
         String html = "<h3 class=\"flb\"><em>提示信息</em></h3>"
                 + "<span><a href=\"javascript:;\" class=\"flbc\" onclick=\"closelayer()\">关闭</a></span>"

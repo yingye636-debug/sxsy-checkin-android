@@ -52,17 +52,18 @@ public class CheckinWorker extends Worker {
                 failed.append(a.displayName());
             }
         }
-        String title = ok == enabled ? "自动签到完成" : "自动签到 " + ok + "/" + enabled;
-        String text;
-        if (ok != enabled) {
-            text = "成功 " + ok + " 个，失败：" + failed;
-        } else if (already[0] > 0) {
-            text = "全部 " + enabled + " 个账号今日已签到（其中 " + already[0] + " 个此前已签）";
-        } else {
-            text = "全部 " + enabled + " 个账号签到成功";
-        }
+        int fresh = ok - already[0];
+        int failCount = enabled - ok;
+        String text = "签到完成：成功 " + fresh + " · 已签 " + already[0] + " · 失败 " + failCount;
+        if (failCount > 0) text = text + "（失败：" + failed + "）";
+        String title = failCount == 0 ? "自动签到完成" : "自动签到 " + ok + "/" + enabled;
         Notifier.notifyResult(ctx, title, text);
-        Prefs.setLastCatchUpDate(Prefs.today());
+        // 全部失败时清除当日标记，允许下次打开应用时自动重试
+        if (enabled > 0 && ok == 0) {
+            Prefs.setLastCatchUpDate("");
+        } else {
+            Prefs.setLastCatchUpDate(Prefs.today());
+        }
         return Result.success();
     }
 }
