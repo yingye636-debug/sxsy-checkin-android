@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { margin: 0; padding: 20px 20px 40px; background: #F8F4ED; color: #241E19;
+         font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+         font-size: 15px; line-height: 1.75; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: #A09384; font-size: 12px; margin-bottom: 18px; }
+  h2 { font-size: 15px; margin: 22px 0 8px; padding-left: 10px; border-left: 3px solid #B33A2B; }
+  p { margin: 6px 0; color: #4A4139; }
+  .card { background: #fff; border: 1px solid #EDE4D7; border-radius: 14px; padding: 12px 14px; margin: 10px 0; }
+  .step { display: flex; gap: 10px; margin: 8px 0; }
+  .num { flex: none; width: 20px; height: 20px; border-radius: 50%; background: #F7E4DF; color: #B33A2B;
+         font-size: 12px; text-align: center; line-height: 20px; font-weight: 600; }
+  code { background: #F1ECE4; padding: 1px 5px; border-radius: 4px; font-size: 13px; color: #8C2A1E; }
+  .tip { background: #F8EFDD; border-radius: 12px; padding: 10px 12px; color: #6B4B17; font-size: 13px; }
+  .warn { background: #FBE7E3; border-radius: 12px; padding: 10px 12px; color: #8E2A20; font-size: 13px; }
+  ul { margin: 6px 0; padding-left: 20px; color: #4A4139; }
+  li { margin: 4px 0; }
+</style>
+</head>
+<body>
+
+<h1>使用说明</h1>
+<div class="sub">尚香书苑 · 签到助手</div>
+
+<h2>它能做什么</h2>
+<div class="card">
+  <p>把你每天手动点签到这件事交给手机。</p>
+  <ul>
+    <li>多账号管理，一次添加长期可用</li>
+    <li>一键签到：所有账号排队完成</li>
+    <li>自动签到：每天到点后台执行</li>
+    <li>每天首次打开时自动补签</li>
+    <li>显示金钱与 UID，签到结果一目了然</li>
+  </ul>
+</div>
+
+<h2>第一步：添加账号</h2>
+<div class="card">
+  <div class="step"><div class="num">1</div><div>在首页点击「网页登录（推荐）」。</div></div>
+  <div class="step"><div class="num">2</div><div>应用会打开<b>书苑官方登录页</b>，你自己输入邮箱、密码和验证码，登录成功后应用会自动保存登录凭证。</div></div>
+  <div class="step"><div class="num">3</div><div>登录完成后通常会自动识别并保存；如果页面没反应，点右上角「我已登录，保存」即可。</div></div>
+  <div class="step"><div class="num">4</div><div>保存后账号会出现在首页，点「一键签到」验证一次，成功后卡片上会显示金钱数量。</div></div>
+</div>
+<div class="tip">网页登录不需要验证码识别服务，也不用去电脑浏览器复制 Cookie，是最省事的方式。添加第二个账号时重复同样步骤即可，应用会识别出是同一个账号并更新凭证。</div>
+
+<h2>备用方式</h2>
+<div class="card">
+  <p><b>Cookie 方式：</b>电脑浏览器登录书苑，按 <code>F12</code> 打开开发者工具，切到 Network 面板并刷新页面，点开任意一条请求，在 Request Headers 中找到 <code>Cookie</code>，整段复制粘贴进来。</p>
+  <p><b>邮箱密码方式：</b>登录需要识别图形验证码，必须自备一个 ddddocr 类 OCR 服务地址，适合本来就有服务的用户。</p>
+</div>
+
+<h2>第二步：开启自动签到</h2>
+<div class="card">
+  <div class="step"><div class="num">1</div><div>进入「设置 → 自动签到」并打开开关。</div></div>
+  <div class="step"><div class="num">2</div><div>默认每天 09:10 与 20:10 两个时间点，可自由添加或删除。</div></div>
+  <div class="step"><div class="num">3</div><div>开启「每天首次打开补签」后，白天打开应用时若发现当天还没签，会自动补一次。</div></div>
+</div>
+<div class="warn">国产 ROM（小米、华为、OPPO、vivo 等）请在系统设置里允许本应用「自启动」，并把电池策略改为「无限制」，否则后台任务可能被推迟。推迟后下次打开会自动补签。</div>
+
+<h2>域名自动适配</h2>
+<p>书苑域名可能不定期变更。应用会从发布页自动解析最新域名，通常无需手动处理。若解析失败，可在「设置 → 站点与登录」关闭自动获取并手动填写域名。</p>
+
+<h2>Cookie 失效怎么办</h2>
+<p>签到时若提示 Cookie 已失效：用「网页登录」重新登录一次即可，应用会识别出同一个账号并覆盖旧凭证。若账号同时保存了邮箱密码，应用也会在 Cookie 失效时自动重新登录并更新。</p>
+
+<h2>数据备份</h2>
+<p>「设置 → 导出账号」可把账号列表保存为 JSON 文件，换手机时用「导入账号」恢复。导出文件包含 Cookie 与密码明文，请妥善保管，不要分享给他人。</p>
+
+<h2>常见问题</h2>
+<div class="card">
+  <p><b>签到一直失败？</b> 先确认手机能正常打开书苑网站，再检查 Cookie 是否完整（通常包含 <code>auth</code> 与 <code>saltkey</code> 等字段）。</p>
+  <p><b>提示"获取签到参数失败"？</b> 多为 Cookie 失效或域名不可达，尝试刷新域名后重试。</p>
+  <p><b>邮箱密码登录失败？</b> 需要可用的 OCR 服务；登录成功后会自动保存 Cookie，之后不再依赖 OCR。</p>
+  <p><b>提示"今日已签到"？</b> 说明这个账号今天已经签过了（可能你自己在网页上签过，或自动任务已跑过）。这属于正常状态，不算失败。</p>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand">#B33A2B</color>
+    <color name="brand_dark">#8C2A1E</color>
+    <color name="brand_deep">#6E1F16</color>
+    <color name="brand_light">#F7E4DF</color>
+    <color name="brand_soft">#FBEFEA</color>
+
+    <color name="paper">#F8F4ED</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="surface_2">#FCF9F4</color>
+
+    <color name="ink">#241E19</color>
+    <color name="ink_2">#6E6257</color>
+    <color name="ink_3">#A09384</color>
+    <color name="line">#EDE4D7</color>
+    <color name="line_soft">#F4EDE3</color>
+
+    <color name="ok">#2E7D5B</color>
+    <color name="ok_bg">#E3F1E9</color>
+    <color name="err">#B4342A</color>
+    <color name="err_bg">#FBE7E3</color>
+    <color name="warn">#A06A22</color>
+    <color name="warn_bg">#F8EFDD</color>
+
+    <color name="white">#FFFFFF</color>
+    <color name="transparent">#00000000</color>
+    <color name="hero_text_dim">#F0CFC8</color>
+</resources>
