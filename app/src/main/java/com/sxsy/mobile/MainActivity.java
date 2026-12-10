@@ -143,6 +143,10 @@ public class MainActivity extends AppCompatActivity {
         } else {
             tvHeroSub.setText("还有 " + (enabled - signed) + " 个账号待签到");
         }
+        // 自动签到默认关闭，没开时在卡片上直接提示，避免以为"打开就会自动签"
+        if (!accounts.isEmpty() && !Prefs.autoEnabled()) {
+            tvHeroSub.append(" · 自动签到未开启");
+        }
 
         tvDomain.setText(Prefs.host());
         tvToday.setText(todayLabel());

@@ -26,6 +26,8 @@ public class Site {
         /** 今日已经签到过（按成功处理，参考 wb-checkin-android 的 already 语义） */
         public boolean already;
         public String message = "";
+        /** 站点原始返回（已转纯文本、截断），仅用于日志排查 */
+        public String raw = "";
         public boolean needLogin;
     }
 
@@ -126,7 +128,14 @@ public class Site {
 
     /** 明确表示"今天已经签过"的措辞 */
     private static final String[] ALREADY_KEYS = {
-            "已签到", "已经签到", "签到过", "明天再来", "重复签到", "每天只能签到", "今日已签"
+            "已签到", "已经签到", "签到过", "明天再来", "明日再来", "重复签到",
+            "重复领取", "每天只能", "每日只能", "今日已签", "本日已签",
+            "已连续签到", "连续签到", "已领取", "已经领取", "不能重复", "已参与"
+    };
+
+    /** 出现这些说明其实还没签，不能判为已签 */
+    private static final String[] NOT_ALREADY_KEYS = {
+            "未签到", "尚未签到", "没有签到", "还未签到", "未签"
     };
 
     /** 是否为"今日已签到"提示（明确写着签到成功的不算） */
@@ -135,10 +144,23 @@ public class Site {
         String t = text.replaceAll("\\s+", "");
         if (t.isEmpty()) return false;
         if (t.contains("签到成功")) return false;
+        for (String k : NOT_ALREADY_KEYS) {
+            if (t.contains(k)) return false;
+        }
         for (String k : ALREADY_KEYS) {
             if (t.contains(k)) return true;
         }
         return false;
+    }
+
+    /**
+     * 签到页是否已经显示"今日已签到"。
+     * 页面里如果还留着签到入口（operation=qiandao），一律按"还没签"处理，宁可多发一次请求也不漏签。
+     */
+    static boolean pageSaysSigned(String html) {
+        if (html == null || html.isEmpty()) return false;
+        if (html.toLowerCase(java.util.Locale.ROOT).contains("operation=qiandao")) return false;
+        return isAlreadySigned(plain(html));
     }
 
     /** HTML 片段转可读纯文本：去脚本/样式/标签、解码实体、压缩空白 */
@@ -201,6 +223,8 @@ public class Site {
         try {
             page = http.get("https://" + host + "/plugin.php?id=k_misign:sign");
             if (page.ok()) {
+                // 页面已经写着"今日已签到"：不再发签到请求，直接按成功处理
+                if (pageSaysSigned(page.text)) return alreadyResult();
                 Matcher m = SIGN_FORM_HASH.matcher(page.text);
                 if (m.find()) hash = m.group(1);
             }
@@ -221,8 +245,6 @@ public class Site {
                 r.message = "Cookie 已失效，需要重新登录";
                 return r;
             }
-            // 登录有效但没有签到入口：说明今天已经签过
-            if (isAlreadySigned(plain(page.text))) return alreadyResult();
             r.needLogin = true;
             r.message = "获取签到参数失败，Cookie 可能已失效";
             return r;
@@ -234,6 +256,7 @@ public class Site {
             Http.Resp resp = http.get(url);
             String text = cdata(resp.text);
             if (text == null) {
+                r.raw = snippet(resp.text);
                 if (notLoggedIn(resp.text)) {
                     r.ok = false;
                     r.needLogin = true;
@@ -242,14 +265,19 @@ public class Site {
                     r.ok = false;
                     r.message = "签到响应异常（HTTP " + resp.code + "）";
                 }
+                // 响应看不懂时，再读一次签到页确认状态
+                if (confirmSigned(host, http)) return alreadyResult();
                 return r;
             }
             String message = plain(text);
+            r.raw = snippet(text);
             if (isAlreadySigned(message)) return alreadyResult();
             r.message = message;
             r.ok = isSignSuccess(message);
-            if (!r.ok && message.isEmpty()) {
-                r.message = "签到响应异常（HTTP " + resp.code + "）";
+            if (!r.ok) {
+                if (message.isEmpty()) r.message = "签到响应异常（HTTP " + resp.code + "）";
+                // 站点措辞没认出来时，回到签到页再确认一次，避免把"已签过"显示成失败
+                if (confirmSigned(host, http)) return alreadyResult();
             }
             return r;
         } catch (Exception e) {
@@ -259,11 +287,31 @@ public class Site {
         }
     }
 
+    /** 再读一次签到页，确认是否已处于"今日已签到"状态 */
+    private static boolean confirmSigned(String host, Http http) {
+        try {
+            Http.Resp page = http.get("https://" + host + "/plugin.php?id=k_misign:sign");
+            return page.ok() && pageSaysSigned(page.text);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 站点原始返回转成一行短文本，仅用于日志排查 */
+    private static String snippet(String s) {
+        if (s == null) return "";
+        String t = plain(s).replaceAll("\\s+", " ").trim();
+        return t.length() > 160 ? t.substring(0, 160) + "…" : t;
+    }
+
     private static boolean isSignSuccess(String text) {
         if (text == null) return false;
-        return text.contains("签到成功") || text.contains("已签到") || text.contains("已经签到")
-                || text.contains("明天再来") || text.contains("获得")
-                || text.contains("奖励");
+        String t = text.replaceAll("\\s+", "");
+        if (t.isEmpty()) return false;
+        // 明确写着失败/错误的，绝不算成功
+        if (t.contains("失败") || t.contains("错误") || t.contains("异常")) return false;
+        return t.contains("签到成功") || t.contains("签到完成") || t.contains("恭喜")
+                || t.contains("获得") || t.contains("奖励") || t.contains("已签到");
     }
 
     /** 读取金钱与 uid */
@@ -286,14 +334,16 @@ public class Site {
     }
 
     /** 访问带 fromuid 的推广地址（脚本中的"推广奖励"步骤）
-     *  与上游一致：不带 Cookie、以游客身份访问，并附带 Referer。 */
-    public static void promotion(String host, String uid) {
-        if (uid == null || uid.isEmpty()) return;
+     *  与上游一致：不带 Cookie、以游客身份访问，并附带 Referer。返回是否访问成功。 */
+    public static boolean promotion(String host, String uid) {
+        if (uid == null || uid.isEmpty()) return false;
         try {
             Http http = new Http();
             http.setReferer("https://" + host + "/fromuid=" + uid);
-            http.get("https://" + host + "/?fromuid=" + uid);
-        } catch (Exception ignored) {
+            Http.Resp resp = http.get("https://" + host + "/?fromuid=" + uid);
+            return resp.ok();
+        } catch (Exception e) {
+            return false;
         }
     }
 

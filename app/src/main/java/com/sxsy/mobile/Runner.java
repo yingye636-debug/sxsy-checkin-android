@@ -100,10 +100,17 @@ public class Runner {
                 sr = Site.sign(host, http);
             }
         }
-        if (!sr.ok) return Result.fail(sr.message);
+        if (!sr.ok) {
+            if (!sr.raw.isEmpty()) {
+                Logs.write(Logs.LEVEL_INFO, a.displayName(), "站点返回：" + sr.raw);
+            }
+            return Result.fail(sr.message);
+        }
 
         Site.Info info = Site.userInfo(host, http);
-        Site.promotion(host, info.uid);
+        boolean promo = Site.promotion(host, info.uid);
+        Logs.write(Logs.LEVEL_INFO, a.displayName(),
+                promo ? "推广访问已完成" : "推广访问未成功（不影响签到结果）");
 
         Result r = new Result();
         r.ok = true;

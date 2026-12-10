@@ -195,9 +195,26 @@ public class SmokeTest {
         assertTrue(Site.isAlreadySigned("今日已签到"));
         assertTrue(Site.isAlreadySigned("请不要重复签到"));
         assertTrue(Site.isAlreadySigned("每天只能签到一次"));
+        assertTrue(Site.isAlreadySigned("您今天已经领取过奖励"));
+        assertTrue(Site.isAlreadySigned("已连续签到 3 天"));
         assertFalse(Site.isAlreadySigned("签到成功，获得 5 金钱"));
+        assertFalse(Site.isAlreadySigned("您还未签到"));
+        assertFalse(Site.isAlreadySigned("尚未签到"));
         assertFalse(Site.isAlreadySigned(""));
         assertFalse(Site.isAlreadySigned(null));
+    }
+
+    @Test
+    public void pageSignedDetection() {
+        // 页面里还留着签到入口：一律按"还没签"处理，宁可多发一次请求也不漏签
+        assertFalse(Site.pageSaysSigned(
+                "<a href=\"plugin.php?id=k_misign:sign&operation=qiandao\">签到</a> 今日已签到"));
+        // 没有签到入口且页面写着已签到
+        assertTrue(Site.pageSaysSigned("<div class=\"qds\">今日已签到</div>"));
+        assertTrue(Site.pageSaysSigned("<p>您今天已经签到过了</p>"));
+        assertFalse(Site.pageSaysSigned("<p>您还未签到</p>"));
+        assertFalse(Site.pageSaysSigned(""));
+        assertFalse(Site.pageSaysSigned(null));
     }
 
     @Test
