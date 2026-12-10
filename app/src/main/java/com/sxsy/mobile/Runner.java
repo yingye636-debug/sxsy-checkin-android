@@ -102,7 +102,7 @@ public class Runner {
         }
         if (!sr.ok) {
             if (!sr.raw.isEmpty()) {
-                Logs.write(Logs.LEVEL_INFO, a.displayName(), "站点返回：" + sr.raw);
+                Logs.write(Logs.LEVEL_INFO, a.displayName(), "诊断：" + sr.raw);
             }
             return Result.fail(sr.message);
         }

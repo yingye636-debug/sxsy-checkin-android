@@ -209,12 +209,82 @@ public class SmokeTest {
         // 页面里还留着签到入口：一律按"还没签"处理，宁可多发一次请求也不漏签
         assertFalse(Site.pageSaysSigned(
                 "<a href=\"plugin.php?id=k_misign:sign&operation=qiandao\">签到</a> 今日已签到"));
+        assertFalse(Site.pageSaysSigned(
+                "<a href=\"plugin.php?id=sx_signin:index&operation=sign\">立即签到</a> 今日已签到"));
         // 没有签到入口且页面写着已签到
         assertTrue(Site.pageSaysSigned("<div class=\"qds\">今日已签到</div>"));
         assertTrue(Site.pageSaysSigned("<p>您今天已经签到过了</p>"));
         assertFalse(Site.pageSaysSigned("<p>您还未签到</p>"));
         assertFalse(Site.pageSaysSigned(""));
         assertFalse(Site.pageSaysSigned(null));
+    }
+
+    @Test
+    public void pluginMissingDetection() {
+        assertTrue(Site.pluginMissing(
+                "<h3>提示信息</h3><p>插件不存在或已关闭</p>"));
+        assertTrue(Site.pluginMissing("<p>指定的插件不存在</p>"));
+        assertFalse(Site.pluginMissing("<p>今日已签到</p>"));
+        assertFalse(Site.pluginMissing(""));
+        assertFalse(Site.pluginMissing(null));
+    }
+
+    @Test
+    public void signEntryExtraction() {
+        String html = "<div class=\"qd\">"
+                + "<a href=\"plugin.php?id=sx_signin:index&amp;operation=sign&amp;formhash=ab12cd34\">立即签到</a>"
+                + "<a href=\"plugin.php?id=sx_signin:index&amp;operation=logout\">退出</a>"
+                + "<a href=\"https://evil.com/plugin.php?id=sx_signin:index&amp;operation=sign\">外部</a>"
+                + "</div>";
+        List<Site.SignEntry> list = Site.extractEntries(html, "sxsy33.com", "sx_signin:index");
+        assertEquals(1, list.size());
+        Site.SignEntry e = list.get(0);
+        assertTrue(e.url.startsWith("https://sxsy33.com/plugin.php?id=sx_signin:index"));
+        assertTrue(e.url.contains("operation=sign"));
+        assertTrue(e.url.contains("formhash=ab12cd34"));
+        // 退出、外部域名都不应入选
+        for (Site.SignEntry x : list) {
+            assertFalse(x.url.contains("logout"));
+            assertFalse(x.url.contains("evil.com"));
+        }
+    }
+
+    @Test
+    public void signEntryExtractionFromForm() {
+        String html = "<form action=\"plugin.php?id=sx_signin:index\" method=\"post\">"
+                + "<input type=\"hidden\" name=\"operation\" value=\"sign\" />"
+                + "<input type=\"hidden\" name=\"formhash\" value=\"ab12cd34\" />"
+                + "<input type=\"submit\" name=\"signsubmit\" value=\"立即签到\" />"
+                + "</form>";
+        List<Site.SignEntry> list = Site.extractEntries(html, "sxsy33.com", "sx_signin:index");
+        assertEquals(1, list.size());
+        Site.SignEntry e = list.get(0);
+        assertEquals("POST", e.method());
+        assertTrue(e.body.contains("operation=sign"));
+        assertTrue(e.body.contains("formhash=ab12cd34"));
+    }
+
+    @Test
+    public void signEntryRejectsOtherPlugins() {
+        String html = "<a href=\"plugin.php?id=other:index&operation=sign&formhash=ab12cd34\">签到</a>";
+        assertTrue(Site.extractEntries(html, "sxsy33.com", "sx_signin:index").isEmpty());
+        assertTrue(Site.extractEntries("", "sxsy33.com", "sx_signin:index").isEmpty());
+        assertTrue(Site.extractEntries(null, "sxsy33.com", "sx_signin:index").isEmpty());
+    }
+
+    @Test
+    public void looksLikeSignRules() {
+        assertTrue(Site.looksLikeSign(
+                "https://sxsy33.com/plugin.php?id=sx_signin:index&operation=sign", "", "sx_signin:index"));
+        assertTrue(Site.looksLikeSign(
+                "https://sxsy33.com/plugin.php?id=sx_signin:index&do=1", "每日签到", "sx_signin:index"));
+        // 危险动作、非本插件、非 plugin.php 一律排除
+        assertFalse(Site.looksLikeSign(
+                "https://sxsy33.com/plugin.php?id=sx_signin:index&operation=logout", "退出", "sx_signin:index"));
+        assertFalse(Site.looksLikeSign(
+                "https://sxsy33.com/plugin.php?id=other:index&operation=sign", "签到", "sx_signin:index"));
+        assertFalse(Site.looksLikeSign(
+                "https://sxsy33.com/home.php?mod=spacecp", "签到", "sx_signin:index"));
     }
 
     @Test

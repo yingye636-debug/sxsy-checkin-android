@@ -1,11 +1,17 @@
 package com.sxsy.mobile;
 
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 尚香书苑（Discuz + k_misign 插件）签到逻辑。
- * 与上游脚本 尚香书苑.py 的请求顺序、参数、判据保持一致。
+ * 尚香书苑（Discuz）签到逻辑。
+ * 签到插件标识会随站点改版变化（历史上出现过 k_misign:sign、sx_signin:index），
+ * 因此这里不写死插件名：先从站点首页发现「签到」入口，再从签到页里解析真正的签到动作。
  */
 public class Site {
 
@@ -16,17 +22,26 @@ public class Site {
     private static final Pattern CDATA = Pattern.compile("<!\\[CDATA\\[(.*?)\\]\\]>", Pattern.DOTALL);
     private static final Pattern SIGN_FORM_HASH = Pattern.compile("formhash=([a-zA-Z0-9]{8})");
     private static final Pattern MONEY = Pattern.compile("金钱:\\s*</em>(\\d+)");
-    private static final Pattern MONEY_ALT = Pattern.compile("金钱[：:]?\\s*</em>\\s*(?:<[^>]+>\\s*)*(\\d+)");
+    private static final Pattern MONEY_ALT = Pattern.compile("金钱[：:]?\\s*</em>\\s*(?:<[^>]+>)*\\s*(\\d+)");
     private static final Pattern UID = Pattern.compile("uid=(\\d+)");
     private static final Pattern USERNAME_TITLE = Pattern.compile("<title>\\s*([^<>]{1,24}?)\\s*的个人空间");
     private static final Pattern USERNAME_MT = Pattern.compile("class=\"[^\"]*\\bmt\\b[^\"]*\"[^>]*>\\s*([^<>]{1,24}?)\\s*<");
+
+    /** 兜底的签到插件清单（首页发现失败时按顺序尝试） */
+    private static final String[] FALLBACK_PLUGINS = {"k_misign:sign", "sx_signin:index"};
+
+    /** 链接 / 表单里出现这些词的一律不碰，避免误触充值、退出之类的动作 */
+    private static final String[] DANGEROUS = {
+            "logout", "login", "退出", "注销", "取消", "删除", "购买", "充值", "兑换",
+            "抽奖", "举报", "收藏", "退出登录", "delete", "buy", "pay"
+    };
 
     public static class SignResult {
         public boolean ok;
         /** 今日已经签到过（按成功处理，参考 wb-checkin-android 的 already 语义） */
         public boolean already;
         public String message = "";
-        /** 站点原始返回（已转纯文本、截断），仅用于日志排查 */
+        /** 站点原始返回 / 诊断信息（已转纯文本、截断），仅用于日志排查 */
         public String raw = "";
         public boolean needLogin;
     }
@@ -39,6 +54,18 @@ public class Site {
     public static class LoginResult {
         public boolean ok;
         public String message = "";
+    }
+
+    /** 一个候选的签到动作 */
+    static class SignEntry {
+        String url = "";
+        String body = "";      // 非空表示 POST
+        String label = "";     // 触发它的文字，仅用于日志
+        int score = 0;
+
+        String method() {
+            return body.isEmpty() ? "GET" : "POST";
+        }
     }
 
     /** 从发布页解析最新域名，失败则回落到缓存/默认域名。force 为 false 时 6 小时内不重复请求。 */
@@ -81,6 +108,14 @@ public class Site {
     private static boolean notLoggedIn(String html) {
         if (html == null) return true;
         return html.contains("请先登录") || html.contains("您需要登录") || html.contains("立即登录");
+    }
+
+    /** 页面是否在说"插件不存在或已关闭" */
+    static boolean pluginMissing(String html) {
+        if (html == null || html.isEmpty()) return false;
+        String t = plain(html).replaceAll("\\s+", "");
+        return t.contains("插件不存在") || t.contains("插件已关闭") || t.contains("插件已停用")
+                || t.contains("没有找到插件") || t.contains("指定的插件不存在");
     }
 
     /** 网页登录后用 Cookie 校验登录态，并读取 uid / 用户名 / 金钱 */
@@ -159,7 +194,12 @@ public class Site {
      */
     static boolean pageSaysSigned(String html) {
         if (html == null || html.isEmpty()) return false;
-        if (html.toLowerCase(java.util.Locale.ROOT).contains("operation=qiandao")) return false;
+        String lower = html.toLowerCase(Locale.ROOT);
+        // 页面里还留着签到入口：一律按"还没签"处理，宁可多发一次请求也不漏签
+        if (lower.contains("operation=qiandao") || lower.contains("operation=sign")
+                || lower.contains("operation=checkin") || lower.contains("action=sign")) {
+            return false;
+        }
         return isAlreadySigned(plain(html));
     }
 
@@ -213,85 +253,371 @@ public class Site {
         return r;
     }
 
-    /** 签到 */
-    public static SignResult sign(String host, Http http) {
-        SignResult r = new SignResult();
+    // ===================== 签到入口发现 =====================
 
-        // 先取签到页：既拿 formhash，也用于判断登录态与"今天是否已签"
-        Http.Resp page;
-        String hash = null;
-        try {
-            page = http.get("https://" + host + "/plugin.php?id=k_misign:sign");
-            if (page.ok()) {
-                // 页面已经写着"今日已签到"：不再发签到请求，直接按成功处理
-                if (pageSaysSigned(page.text)) return alreadyResult();
-                Matcher m = SIGN_FORM_HASH.matcher(page.text);
-                if (m.find()) hash = m.group(1);
+    private static final Pattern PLUGIN_LINK = Pattern.compile(
+            "(?is)href\\s*=\\s*[\"']([^\"']*plugin\\.php\\?id=[^\"']+)[\"'][^>]*>(.*?)</a>");
+    private static final Pattern PLUGIN_ID = Pattern.compile("id=([a-zA-Z0-9_]+:[a-zA-Z0-9_]+)");
+
+    /** 从站点首页里找出文字含"签到"的插件入口，返回插件标识（如 sx_signin:index） */
+    static String discoverSignPlugin(String host, Http http) {
+        for (String path : new String[]{"forum.php", "index.php", ""}) {
+            try {
+                Http.Resp resp = http.get("https://" + host + "/" + path);
+                if (!resp.ok()) continue;
+                Matcher m = PLUGIN_LINK.matcher(resp.text);
+                while (m.find()) {
+                    String href = decodeEntities(m.group(1));
+                    String text = plain(m.group(2));
+                    if (!text.contains("签到")) continue;
+                    Matcher id = PLUGIN_ID.matcher(href);
+                    if (id.find()) return id.group(1);
+                }
+            } catch (Exception ignored) {
             }
+        }
+        return null;
+    }
+
+    private static final Pattern A_TAG = Pattern.compile("(?is)<a\\b([^>]*)>(.*?)</a>");
+    private static final Pattern FORM_BLOCK = Pattern.compile("(?is)<form\\b([^>]*)>(.*?)</form>");
+    private static final Pattern INPUT_TAG = Pattern.compile("(?is)<input\\b([^>]*)>");
+    private static final Pattern BUTTON_TAG = Pattern.compile("(?is)<button\\b([^>]*)>(.*?)</button>");
+    private static final Pattern ATTR_HREF = Pattern.compile("(?is)\\bhref\\s*=\\s*[\"']([^\"']+)[\"']");
+    private static final Pattern ATTR_ONCLICK = Pattern.compile("(?is)\\bonclick\\s*=\\s*[\"']([^\"']+)[\"']");
+    private static final Pattern ATTR_ACTION = Pattern.compile("(?is)\\baction\\s*=\\s*[\"']([^\"']+)[\"']");
+    private static final Pattern ATTR_METHOD = Pattern.compile("(?is)\\bmethod\\s*=\\s*[\"']([^\"']+)[\"']");
+    private static final Pattern ATTR_NAME = Pattern.compile("(?is)\\bname\\s*=\\s*[\"']([^\"']+)[\"']");
+    private static final Pattern ATTR_VALUE = Pattern.compile("(?is)\\bvalue\\s*=\\s*[\"']([^\"']*)[\"']");
+    private static final Pattern ATTR_TYPE = Pattern.compile("(?is)\\btype\\s*=\\s*[\"']([^\"']+)[\"']");
+    private static final Pattern JS_URL = Pattern.compile("(?i)['\"]([^'\"]*plugin\\.php[^'\"]*)['\"]");
+    private static final Pattern OPERATION = Pattern.compile("(?i)operation=([a-z0-9_]+)");
+
+    /** 把页面里出现的 %3A 之类还原，并统一成小写，便于匹配插件标识 */
+    private static String norm(String s) {
+        return decodeEntities(s).replace("%3a", ":").replace("%3A", ":").toLowerCase(Locale.ROOT);
+    }
+
+    /** 相对地址转绝对地址；非本站地址一律丢弃 */
+    private static String abs(String host, String href) {
+        try {
+            String h = decodeEntities(href).trim();
+            if (h.isEmpty() || h.toLowerCase(Locale.ROOT).startsWith("javascript:")) return null;
+            java.net.URL u = new java.net.URL(new java.net.URL("https://" + host + "/plugin.php?id=x"), h);
+            if (!u.getHost().equalsIgnoreCase(host)) return null;
+            return u.toString();
         } catch (Exception e) {
-            r.ok = false;
-            r.message = "签到页请求失败：" + safe(e);
-            return r;
+            return null;
+        }
+    }
+
+    private static String attr(Pattern p, String attrs) {
+        Matcher m = p.matcher(attrs);
+        return m.find() ? m.group(1) : null;
+    }
+
+    /** 这个地址 / 文字看起来是不是"签到"动作 */
+    static boolean looksLikeSign(String url, String text, String pluginId) {
+        String u = norm(url);
+        if (!u.contains("plugin.php")) return false;
+        if (!u.contains("id=" + pluginId.toLowerCase(Locale.ROOT))) return false;
+        String t = text == null ? "" : text.replaceAll("\\s+", "");
+        for (String bad : DANGEROUS) {
+            if (u.contains(bad) || t.contains(bad)) return false;
+        }
+        if (t.contains("签到")) return true;
+        Matcher op = OPERATION.matcher(u);
+        if (op.find()) {
+            String v = op.group(1);
+            return v.contains("sign") || v.contains("qiandao") || v.contains("checkin");
+        }
+        return false;
+    }
+
+    /** 从签到页里解析出所有候选的签到动作 */
+    static List<SignEntry> extractEntries(String html, String host, String pluginId) {
+        List<SignEntry> out = new ArrayList<>();
+        if (html == null || html.isEmpty()) return out;
+        Set<String> seen = new LinkedHashSet<>();
+        String pageFormhash = null;
+        Matcher fh = SIGN_FORM_HASH.matcher(html);
+        if (fh.find()) pageFormhash = fh.group(1);
+
+        // 1) 链接
+        Matcher am = A_TAG.matcher(html);
+        while (am.find()) {
+            String attrs = am.group(1);
+            String text = plain(am.group(2));
+            String href = attr(ATTR_HREF, attrs);
+            String onclick = attr(ATTR_ONCLICK, attrs);
+            String raw = href;
+            if (raw == null && onclick != null) {
+                Matcher jm = JS_URL.matcher(onclick);
+                raw = jm.find() ? jm.group(1) : null;
+            }
+            if (raw == null) continue;
+            String url = abs(host, raw);
+            if (url == null) continue;
+            if (!looksLikeSign(url, text, pluginId)) continue;
+            if (!seen.add(url)) continue;
+            SignEntry e = new SignEntry();
+            e.url = url;
+            e.label = text;
+            e.score = score(url, text);
+            out.add(e);
         }
 
-        if (hash == null) {
-            if (!page.ok()) {
-                r.needLogin = true;
-                r.message = "签到页打不开（HTTP " + page.code + "）";
-                return r;
+        // 2) 表单
+        Matcher fm = FORM_BLOCK.matcher(html);
+        while (fm.find()) {
+            String attrs = fm.group(1);
+            String inner = fm.group(2);
+            String action = attr(ATTR_ACTION, attrs);
+            if (action == null) continue;
+            String base = abs(host, action);
+            if (base == null) continue;
+
+            String method = attr(ATTR_METHOD, attrs);
+            boolean isPost = method != null && method.equalsIgnoreCase("post");
+
+            StringBuilder body = new StringBuilder();
+            StringBuilder query = new StringBuilder();
+            collectFields(inner, isPost ? body : query);
+            String fields = isPost ? body.toString() : query.toString();
+
+            // 表单本身可能没有可见文字（按钮文字在 value 里），所以把字段也纳入判断
+            String checkUrl = fields.isEmpty() ? base
+                    : base + (base.contains("?") ? "&" : "?") + fields;
+            String formText = plain(inner) + " " + plain(fields);
+            if (!looksLikeSign(checkUrl, formText, pluginId)) continue;
+
+            String url = base;
+            if (!isPost && !fields.isEmpty()) {
+                url = base + (base.contains("?") ? "&" : "?") + fields;
             }
-            if (notLoggedIn(page.text)) {
+            if (!seen.add(url + "|" + body)) continue;
+            SignEntry e = new SignEntry();
+            e.url = url;
+            e.body = isPost ? fields : "";
+            e.label = formText;
+            e.score = score(checkUrl, formText) + 1;
+            out.add(e);
+        }
+
+        // 3) 兜底：脚本里出现带 operation= 的同插件地址
+        // 前缀不能是域名或路径的一部分，否则会把外部站点里的同名相对路径误当本站地址
+        Matcher sm = Pattern.compile("(?i)(?<![a-zA-Z0-9./_\\-])(plugin\\.php\\?id=" + Pattern.quote(pluginId)
+                + "[^\"'\\s<>]*operation=[a-z0-9_]+[^\"'\\s<>]*)").matcher(normKeepCase(html));
+        while (sm.find()) {
+            String url = abs(host, sm.group(1));
+            if (url == null) continue;
+            if (!looksLikeSign(url, "", pluginId)) continue;
+            if (!seen.add(url)) continue;
+            SignEntry e = new SignEntry();
+            e.url = url;
+            e.label = "(脚本内地址)";
+            e.score = score(url, "");
+            out.add(e);
+        }
+
+        // formhash 缺失时补上（部分插件靠页面里的 formhash 校验）
+        if (pageFormhash != null) {
+            for (SignEntry e : out) {
+                if (!e.url.toLowerCase(Locale.ROOT).contains("formhash=")
+                        && !e.body.contains("formhash=")) {
+                    if (e.body.isEmpty()) {
+                        e.url = e.url + (e.url.contains("?") ? "&" : "?") + "formhash=" + pageFormhash;
+                    } else {
+                        e.body = e.body + "&formhash=" + pageFormhash;
+                    }
+                }
+            }
+        }
+
+        out.sort((a, b) -> Integer.compare(b.score, a.score));
+        return out;
+    }
+
+    private static String normKeepCase(String s) {
+        return decodeEntities(s).replace("%3a", ":").replace("%3A", ":");
+    }
+
+    private static void collectFields(String inner, StringBuilder out) {
+        Matcher im = INPUT_TAG.matcher(inner);
+        while (im.find()) {
+            String attrs = im.group(1);
+            String name = attr(ATTR_NAME, attrs);
+            if (name == null) continue;
+            String type = attr(ATTR_TYPE, attrs);
+            if (type != null) {
+                String ty = type.toLowerCase(Locale.ROOT);
+                // 只收隐藏域与提交按钮；单选/文本框不是必填，忽略以免误填
+                if (!ty.equals("hidden") && !ty.equals("submit")) continue;
+            }
+            String value = attr(ATTR_VALUE, attrs);
+            if (value == null) value = "";
+            appendField(out, name, decodeEntities(value));
+        }
+        Matcher bm = BUTTON_TAG.matcher(inner);
+        while (bm.find()) {
+            String name = attr(ATTR_NAME, bm.group(1));
+            if (name == null) continue;
+            String value = attr(ATTR_VALUE, bm.group(1));
+            appendField(out, name, value == null ? "" : decodeEntities(value));
+        }
+    }
+
+    private static void appendField(StringBuilder out, String name, String value) {
+        if (out.length() > 0) out.append('&');
+        out.append(enc(name)).append('=').append(enc(value));
+    }
+
+    private static int score(String url, String text) {
+        int s = 0;
+        String u = norm(url);
+        String t = text == null ? "" : text.replaceAll("\\s+", "");
+        if (u.contains("formhash=")) s += 4;
+        if (u.contains("operation=")) s += 3;
+        if (u.contains("qiandao") || u.contains("operation=sign")) s += 3;
+        if (t.contains("签到")) s += 2;
+        if (t.contains("立即") || t.contains("马上")) s += 1;
+        return s;
+    }
+
+    // ===================== 签到主流程 =====================
+
+    /** 签到：自动发现签到插件与签到动作 */
+    public static SignResult sign(String host, Http http) {
+        SignResult r = new SignResult();
+        StringBuilder tried = new StringBuilder();
+
+        List<String> plugins = new ArrayList<>();
+        String found = discoverSignPlugin(host, http);
+        if (found != null && !found.isEmpty()) plugins.add(found);
+        for (String p : FALLBACK_PLUGINS) {
+            if (!plugins.contains(p)) plugins.add(p);
+        }
+
+        for (String plugin : plugins) {
+            SignResult one = signWithPlugin(host, http, plugin, tried);
+            if (one == null) continue;
+            if (one.ok || one.already || one.needLogin) return one;
+            if (r.raw.isEmpty() && !one.raw.isEmpty()) r.raw = one.raw;
+        }
+
+        r.ok = false;
+        r.raw = tried.length() > 0 ? "已尝试：" + tried.toString().trim() : r.raw;
+        r.message = "签到失败：站点签到插件可能已更换或已关闭";
+        return r;
+    }
+
+    /** 用指定插件尝试签到；插件不可用时返回 null 继续换下一个 */
+    private static SignResult signWithPlugin(String host, Http http, String plugin, StringBuilder tried) {
+        String pageUrl = "https://" + host + "/plugin.php?id=" + plugin;
+        Http.Resp page;
+        try {
+            page = http.get(pageUrl);
+        } catch (Exception e) {
+            tried.append(plugin).append("(请求失败) ");
+            return null;
+        }
+        if (!page.ok()) {
+            tried.append(plugin).append("(HTTP ").append(page.code).append(") ");
+            return null;
+        }
+        if (notLoggedIn(page.text)) {
+            SignResult r = new SignResult();
+            r.needLogin = true;
+            r.message = "Cookie 已失效，需要重新登录";
+            return r;
+        }
+        if (pluginMissing(page.text)) {
+            tried.append(plugin).append("(插件不存在) ");
+            return null;
+        }
+        if (pageSaysSigned(page.text)) return alreadyResult();
+
+        List<SignEntry> entries = extractEntries(page.text, host, plugin);
+
+        // 老插件兜底：页面没有可点入口时，按上游脚本的固定地址拼一次
+        if (entries.isEmpty() && "k_misign:sign".equals(plugin)) {
+            Matcher m = SIGN_FORM_HASH.matcher(page.text);
+            if (m.find()) {
+                SignEntry e = new SignEntry();
+                e.url = "https://" + host + "/plugin.php?id=k_misign:sign&operation=qiandao"
+                        + "&format=global_usernav_extra&formhash=" + m.group(1)
+                        + "&inajax=1&ajaxtarget=k_misign_topb";
+                e.label = "(固定地址)";
+                e.score = 1;
+                entries.add(e);
+            }
+        }
+
+        if (entries.isEmpty()) {
+            tried.append(plugin).append("(未找到签到入口) ");
+            return null;
+        }
+
+        SignResult last = null;
+        int limit = Math.min(entries.size(), 4);
+        for (int i = 0; i < limit; i++) {
+            SignEntry e = entries.get(i);
+            SignResult one = submit(host, http, e, plugin);
+            if (one.ok || one.already || one.needLogin) return one;
+            tried.append(plugin).append("→").append(shortLabel(e)).append(" ");
+            if (last == null) last = one;
+        }
+        return last;
+    }
+
+    private static String shortLabel(SignEntry e) {
+        String s = e.url;
+        int q = s.indexOf('?');
+        if (q >= 0) s = s.substring(q + 1);
+        if (s.length() > 60) s = s.substring(0, 60) + "…";
+        return e.method() + " " + s;
+    }
+
+    private static SignResult submit(String host, Http http, SignEntry e, String plugin) {
+        SignResult r = new SignResult();
+        try {
+            Http.Resp resp = e.body.isEmpty() ? http.get(e.url) : http.postForm(e.url, e.body);
+            String text = cdata(resp.text);
+            String source = text != null ? text : resp.text;
+            String message = plain(source);
+            r.raw = snippet(source);
+
+            if (notLoggedIn(resp.text)) {
                 r.needLogin = true;
                 r.message = "Cookie 已失效，需要重新登录";
                 return r;
             }
-            r.needLogin = true;
-            r.message = "获取签到参数失败，Cookie 可能已失效";
-            return r;
-        }
-
-        try {
-            String url = "https://" + host + "/plugin.php?id=k_misign:sign&operation=qiandao"
-                    + "&format=global_usernav_extra&formhash=" + hash + "&inajax=1&ajaxtarget=k_misign_topb";
-            Http.Resp resp = http.get(url);
-            String text = cdata(resp.text);
-            if (text == null) {
-                r.raw = snippet(resp.text);
-                if (notLoggedIn(resp.text)) {
-                    r.ok = false;
-                    r.needLogin = true;
-                    r.message = "Cookie 已失效，需要重新登录";
-                } else {
-                    r.ok = false;
-                    r.message = "签到响应异常（HTTP " + resp.code + "）";
-                }
-                // 响应看不懂时，再读一次签到页确认状态
-                if (confirmSigned(host, http)) return alreadyResult();
+            if (pluginMissing(resp.text)) {
+                r.ok = false;
+                r.message = "签到插件不存在或已关闭";
                 return r;
             }
-            String message = plain(text);
-            r.raw = snippet(text);
             if (isAlreadySigned(message)) return alreadyResult();
             r.message = message;
             r.ok = isSignSuccess(message);
             if (!r.ok) {
                 if (message.isEmpty()) r.message = "签到响应异常（HTTP " + resp.code + "）";
                 // 站点措辞没认出来时，回到签到页再确认一次，避免把"已签过"显示成失败
-                if (confirmSigned(host, http)) return alreadyResult();
+                if (confirmSigned(host, http, plugin)) return alreadyResult();
             }
             return r;
-        } catch (Exception e) {
+        } catch (Exception ex) {
             r.ok = false;
-            r.message = "签到请求失败：" + safe(e);
+            r.message = "签到请求失败：" + safe(ex);
             return r;
         }
     }
 
     /** 再读一次签到页，确认是否已处于"今日已签到"状态 */
-    private static boolean confirmSigned(String host, Http http) {
+    private static boolean confirmSigned(String host, Http http, String plugin) {
         try {
-            Http.Resp page = http.get("https://" + host + "/plugin.php?id=k_misign:sign");
-            return page.ok() && pageSaysSigned(page.text);
+            Http.Resp page = http.get("https://" + host + "/plugin.php?id=" + plugin);
+            return page.ok() && !pluginMissing(page.text) && pageSaysSigned(page.text);
         } catch (Exception e) {
             return false;
         }
