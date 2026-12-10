@@ -1,12 +1,16 @@
 # 尚香签到（Android）
 
-<p align="center">
-  <img src="docs/screenshots/icon_round.png" width="96" alt="应用图标" />
-</p>
-
 尚香书苑每日签到的安卓客户端。多账号管理、一键签到、定时自动签到、金钱查询、域名自动适配——把每天手动签到这件事交给手机。
 
-> 本项目为独立开发的第三方辅助工具，与尚香书苑官方无任何关联。**仅供学习研究使用**，请勿用于商业用途；因使用本软件产生的一切后果由使用者自行承担。
+> 本项目为独立开发的第三方辅助工具，与尚香书苑官方无任何关联。
+> **仅供学习研究使用**，请勿用于商业用途；因使用本软件产生的一切后果由使用者自行承担。
+
+## 安装
+
+在页面右侧 **发行版（Releases）** 中下载最新版本的 APK，传到手机安装即可覆盖旧版（Android 8.0+）。仅供学习研究使用。
+
+- 最新版本：[v1.4.0](https://github.com/yingye636-debug/sxsy-checkin-android/releases/latest)
+- 安装包：`shangxiang-checkin-v1.4.0.apk`（约 4.7 MB）
 
 本应用由 [woziji1/shangxiang](https://github.com/woziji1/shangxiang)（Python + GitHub Actions 自动签到脚本）移植封装而来，把原来需要 Fork 仓库、配置 Secrets 的云端方案，改成手机上可直接运行的 App。界面与工程结构参考 [Luckyboy-daidai/wb-checkin-android](https://github.com/Luckyboy-daidai/wb-checkin-android)。
 
@@ -42,6 +46,19 @@
 
 详见应用内「设置 → 隐私协议」。
 
+## 版本信息
+
+| 项目 | 内容 |
+| --- | --- |
+| 最新版本 | v1.4.0 |
+| 安装包 | `shangxiang-checkin-v1.4.0.apk`（约 4.7 MB，见发行版附件） |
+| 发布页 | <https://github.com/yingye636-debug/sxsy-checkin-android/releases> |
+| 系统要求 | Android 8.0（API 26）及以上 |
+| 签名 | Android Debug 签名（便于直接安装，非应用商店签名） |
+| SHA-256 | `ce91449a748b7276c487d99c9afefefe7827e65dd53a337ac6edd66bee202aed` |
+
+校验方法（可选）：下载后在该文件所在目录执行 `sha256sum shangxiang-checkin-v1.4.0.apk`，输出应与上表一致。
+
 ## 构建
 
 环境：JDK 17+、Android SDK 34、Gradle 8.6+（AGP 8.4.2）
@@ -55,6 +72,8 @@
 
 产物：`app/build/outputs/apk/debug/app-debug.apk`、`app/build/outputs/apk/release/app-release.apk`
 
+发行版中的 `shangxiang-checkin-v1.4.0.apk` 即 `assembleRelease` 的产物。
+
 ## 使用提示
 
 1. 首次添加账号推荐用 **网页登录**：在 App 内打开书苑官方登录页自行登录，成功后自动保存凭证
@@ -65,6 +84,7 @@
 ## 工程结构
 
 ```
+docs/                         界面截图
 app/src/main/java/com/sxsy/mobile/
 ├── App.java                应用入口，初始化存储
 ├── Prefs.java              全局设置：域名、自动签到时间、OCR 地址
